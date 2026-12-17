@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from math import exp
 from urllib.parse import quote
 
@@ -24,7 +25,7 @@ def get_json(url, params, label):
 
 
 def geocode(address):
-    key = f"geocode:{address.casefold()}"
+    key = "geocode:" + sha256(address.casefold().encode()).hexdigest()
     result = cache.get(key)
     if result is not None:
         return result
@@ -161,8 +162,9 @@ def live_weather(points, anchor, end):
     days = (end_date - start).days + 1
     by_point = {}
     missing = []
+    keys = {point: f"weather:{point[0]}:{point[1]}:{start}:{days}" for point in points}
     for point in points:
-        values = cache.get(f"weather:{point}:{start}:{days}")
+        values = cache.get(keys[point])
         if values is None:
             missing.append(point)
         else:
@@ -171,6 +173,6 @@ def live_weather(points, anchor, end):
     with ThreadPoolExecutor(max_workers=5) as pool:
         for partial in pool.map(lambda batch: forecast_batch(batch, start, days), batches):
             for point, values in partial.items():
-                cache.set(f"weather:{point}:{start}:{days}", values, 900)
+                cache.set(keys[point], values, 900)
             by_point.update(partial)
     return by_point
