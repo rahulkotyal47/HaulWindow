@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: haulwindow
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health/
+    envVars:
+      - key: DJANGO_DEBUG
+        value: "0"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: TOMTOM_API_KEY
+        sync: false

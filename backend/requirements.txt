@@ -1,0 +1,6 @@
+Django>=5.2,<5.3
+djangorestframework>=3.16,<3.18
+gunicorn>=23,<27
+python-dotenv>=1,<2
+requests>=2.32,<3
+whitenoise>=6.9,<7
