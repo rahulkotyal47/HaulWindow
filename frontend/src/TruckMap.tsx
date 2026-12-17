@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Forecast, Metric, Point, Route, riskColor, riskLabel } from './model';
+import { Forecast, Metric, Point, Route, riskColor, riskLabel, routeLetter } from './model';
 
 const latLng = ([lon, lat]: Point): L.LatLngTuple => [lat, lon];
 const ramp = ['31, 150, 141', '57, 165, 170', '234, 184, 77', '227, 136, 96', '188, 64, 124'];
@@ -12,6 +13,42 @@ const samplePlaces: [Point, string][] = [
   [[-104.84, 39.09], 'Monument'], [[-104.54, 38.69], 'Fountain'],
   [[-105.07, 38.99], 'Woodland Park'], [[-104.30, 39.24], 'Kiowa'],
 ];
+
+function routeBadges(map: L.Map, routes: Route[]) {
+  const paths = routes.map(route => {
+    const segments = route.segments.map(segment => {
+      const points = segment.points.map(point => map.project(latLng(point)));
+      return { points: L.LineUtil.simplify(points, 1), checkpoint: segment.checkpoint };
+    });
+    return { segments, line: segments.flatMap(segment => segment.points) };
+  });
+  const placed: L.Point[] = [];
+  return paths.map(({ segments }, index) => {
+    const otherLines = paths.filter((_, other) => other !== index).map(path => path.line);
+    let best = { point: segments[0].points[0], checkpoint: 0, score: -Infinity };
+    for (const segment of segments) {
+      const points = segment.points;
+      for (const fraction of [.25, .5, .75]) {
+        const position = (points.length - 1) * fraction;
+        const start = points[Math.floor(position)];
+        const end = points[Math.ceil(position)];
+        const point = start.add(end.subtract(start).multiplyBy(position % 1));
+        let clearance = 45;
+        for (const line of otherLines) {
+          for (let i = 1; i < line.length; i++) {
+            clearance = Math.min(clearance, L.LineUtil.pointToSegmentDistance(point, line[i - 1], line[i]));
+          }
+        }
+        const labelSpacing = Math.min(36, ...placed.map(badge => point.distanceTo(badge)));
+        const middle = (segment.checkpoint + fraction) / segments.length;
+        const score = clearance + labelSpacing - Math.abs(middle - .5) * 10;
+        if (score > best.score) best = { point, checkpoint: segment.checkpoint, score };
+      }
+    }
+    placed.push(best.point);
+    return { position: map.unproject(best.point), checkpoint: best.checkpoint };
+  });
+}
 
 export default function TruckMap({ routes, selected, checkpoint, forecast, frame, metric, heat, sample, onSelect }: {
   routes: Route[];
@@ -28,6 +65,7 @@ export default function TruckMap({ routes, selected, checkpoint, forecast, frame
   const canvas = useRef<HTMLCanvasElement>(null);
   const instance = useRef<L.Map | null>(null);
   const [basemapLoaded, setBasemapLoaded] = useState(false);
+  const [forecastPane, setForecastPane] = useState<HTMLElement>();
   const latest = useRef(onSelect);
   latest.current = onSelect;
 
@@ -37,6 +75,10 @@ export default function TruckMap({ routes, selected, checkpoint, forecast, frame
       zoomSnap: .25, minZoom: 2, maxZoom: 17 }).setView([39, -104.8], 7);
     instance.current = map;
     map.attributionControl.setPrefix(false);
+    const pane = map.createPane('forecast');
+    pane.style.zIndex = '350';
+    pane.style.pointerEvents = 'none';
+    setForecastPane(pane);
     L.tileLayer(import.meta.env.VITE_MAP_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: import.meta.env.VITE_MAP_ATTRIBUTION ||
         '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
@@ -76,8 +118,12 @@ export default function TruckMap({ routes, selected, checkpoint, forecast, frame
       for (const segment of route.segments) {
         const points = segment.points.map(latLng);
         const focused = active && segment.checkpoint === checkpoint;
-        L.polyline(points, { color: '#fff', weight: focused ? 10 : active ? 8 : 6, opacity: .9,
+        L.polyline(points, { color: '#fff', weight: focused ? 14 : active ? 12 : 6, opacity: .95,
           interactive: false }).addTo(group);
+        if (active) {
+          L.polyline(points, { color: '#203b34', weight: focused ? 10 : 8, opacity: .9,
+            interactive: false }).addTo(group);
+        }
         L.polyline(points, { color: riskColor(segment.risk), weight: focused ? 6 : active ? 5 : 3,
           opacity: active ? 1 : .69, dashArray: segment.risk === null ? '5 6' : undefined })
           .on('click', () => latest.current(route.id, segment.checkpoint)).addTo(group);
@@ -95,17 +141,41 @@ export default function TruckMap({ routes, selected, checkpoint, forecast, frame
 
   useEffect(() => {
     const map = instance.current;
+    if (!map) return;
+    const group = L.layerGroup().addTo(map);
+    const drawBadges = () => {
+      group.clearLayers();
+      routeBadges(map, routes).forEach(({ position, checkpoint }, index) => {
+        const route = routes[index];
+        const letter = routeLetter(index);
+        const icon = L.divIcon({ className: `map-badge ${route.id === selected ? 'map-badge-active' : ''}`,
+          html: letter, iconSize: [28, 28], iconAnchor: [14, 14] });
+        L.marker(position, { icon, title: `Select route ${letter} · ${route.name}` })
+          .on('click', () => latest.current(route.id, checkpoint)).addTo(group);
+      });
+    };
+    drawBadges();
+    map.on('zoomend', drawBadges);
+    return () => { map.off('zoomend', drawBadges); group.remove(); };
+  }, [routes, selected]);
+
+  useEffect(() => {
+    const map = instance.current;
     const layer = canvas.current;
     const ctx = layer?.getContext('2d');
     if (!map || !layer || !ctx) return;
     let animation: number;
     const draw = () => {
       const { x: width, y: height } = map.getSize();
+      const origin = map.containerPointToLayerPoint([0, 0]);
+      layer.style.transform = `translate3d(${origin.x}px, ${origin.y}px, 0)`;
       const ratio = Math.min(2, window.devicePixelRatio);
       const pixelWidth = Math.round(width * ratio), pixelHeight = Math.round(height * ratio);
       if (layer.width !== pixelWidth || layer.height !== pixelHeight) {
         layer.width = pixelWidth;
         layer.height = pixelHeight;
+        layer.style.width = `${width}px`;
+        layer.style.height = `${height}px`;
       }
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       ctx.clearRect(0, 0, width, height);
@@ -134,10 +204,10 @@ export default function TruckMap({ routes, selected, checkpoint, forecast, frame
     map.on('move zoom resize', schedule);
     schedule();
     return () => { cancelAnimationFrame(animation); map.off('move zoom resize', schedule); };
-  }, [forecast, frame, metric, heat]);
+  }, [forecast, forecastPane, frame, metric, heat]);
 
   return <div className="map-shell">
     <div ref={container} className="map" role="region" aria-label="Truck routes and weather map" />
-    <canvas ref={canvas} className="heat-canvas" aria-hidden="true" />
+    {forecastPane && createPortal(<canvas ref={canvas} className="heat-canvas" aria-hidden="true" />, forecastPane)}
   </div>;
 }

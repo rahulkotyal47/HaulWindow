@@ -5,7 +5,7 @@ import { Activity, ArrowDownRight, ArrowRight, ArrowUpRight, CalendarClock, Chec
   Play, Route as RouteIcon, Snowflake, Truck, Wind } from 'lucide-react';
 import TruckMap from './TruckMap';
 import { Checkpoint, Metric, Mode, Plan, Route, TripRequest, colors, distance, duration, labels,
-  requestPlan, riskColor, riskLabel, time } from './model';
+  requestPlan, riskColor, riskLabel, routeLetter, time } from './model';
 import './styles.css';
 
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone.replaceAll('_', ' ');
@@ -13,6 +13,8 @@ const METRICS = [{ name: 'Wind', unit: 'mph', scale: '0 · 25 · 35 · 45 · 55+
   { name: 'Rain', unit: 'in/hr', scale: '0 · 0.10 · 0.25 · 0.50 · 1.00+', icon: Droplets },
   { name: 'Snow', unit: 'in/hr', scale: '0 · 0.5 · 1 · 2 · 3+', icon: Snowflake }] as const;
 const SAMPLE: TripRequest = { mode: 'sample', load: 30000, spacing: 25 };
+const INDIA = { ...SAMPLE, mode: 'live', origin: 'Bengaluru, Karnataka, India',
+  destination: 'Mysuru, Karnataka, India' } as const;
 
 function localDeparture() {
   const date = new Date(Date.now() + 30 * 60_000);
@@ -44,6 +46,7 @@ function App() {
   const [metric, setMetric] = useState<Metric>(0);
   const [heat, setHeat] = useState(true);
   const [playing, setPlaying] = useState(false);
+  const [tripExpanded, setTripExpanded] = useState(false);
   const active = useRef<AbortController | null>(null);
 
   async function calculate(input: TripRequest, focusWind = false) {
@@ -96,6 +99,17 @@ function App() {
     void calculate(when ? { ...inputs, origin, destination, departure: when.toISOString() } : inputs);
   }
 
+  function tryIndia() {
+    const when = localDeparture();
+    setMode(INDIA.mode);
+    setOrigin(INDIA.origin);
+    setDestination(INDIA.destination);
+    setDeparture(when);
+    setLoad(String(INDIA.load));
+    setSpacing(INDIA.spacing);
+    void calculate({ ...INDIA, departure: new Date(when).toISOString() });
+  }
+
   function select(route: string, index: number) {
     setSelected(route);
     setCheckpoint(index);
@@ -126,31 +140,41 @@ function App() {
     <main>
       <div className="title-row">
         <div><h1>Trip planner</h1><p>Compare routes against the weather you’ll meet along the way.</p></div>
-        {plan && <div className="mode-label"><i />{plan.mode === 'sample' ? 'Sample forecast' : 'Live forecast'}</div>}
+        <div className="title-actions">
+          {plan && <div className="mode-label"><i />{plan.mode === 'sample' ? 'Sample forecast' : 'Live forecast'}</div>}
+          <button className="secondary india-shortcut" disabled={busy} onClick={tryIndia}>
+            <MapPin size={15} /> Try Bengaluru → Mysuru
+          </button>
+        </div>
       </div>
       <div className="workspace">
         <aside className="sidebar">
-          <form className="card trip-form" onSubmit={submit}>
-            <div className="section-heading"><h2><Navigation size={17} /> Plan your trip</h2>
-              <div className="switch" aria-label="Trip input mode">
-                <button type="button" aria-pressed={mode === 'sample'} onClick={() => setMode('sample')}>Sample</button>
-                <button type="button" aria-pressed={mode === 'live'} onClick={() => setMode('live')}>Live</button>
+          <form className="card trip-form" onSubmit={submit} data-expanded={tripExpanded}>
+            <button type="button" className="trip-edit" aria-expanded={tripExpanded} aria-controls="trip-fields"
+              onClick={() => setTripExpanded(!tripExpanded)}><Navigation size={16} /> {tripExpanded ? 'Hide trip inputs' : 'Edit trip'} <ChevronRight size={16} /></button>
+            <div id="trip-fields" className="trip-fields">
+              <div className="section-heading"><h2><Navigation size={17} /> Plan your trip</h2>
+                <div className="switch" aria-label="Trip input mode">
+                  <button type="button" aria-pressed={mode === 'sample'} onClick={() => setMode('sample')}>Sample</button>
+                  <button type="button" aria-pressed={mode === 'live'} onClick={() => setMode('live')}>Live</button>
+                </div>
               </div>
+              <label>Origin<span className="input-wrap"><LocateFixed size={16} /><input value={mode === 'sample' ? 'Denver, CO' : origin} readOnly={mode === 'sample'} required maxLength={160} placeholder="City or full address" onChange={event => setOrigin(event.target.value)} /></span></label>
+              <label>Destination<span className="input-wrap"><MapPin size={16} /><input value={mode === 'sample' ? 'Pueblo, CO' : destination} readOnly={mode === 'sample'} required maxLength={160} placeholder="City or full address" onChange={event => setDestination(event.target.value)} /></span></label>
+              <div className="form-grid">
+                <label className="departure">Departure
+                  {mode === 'sample' ? <span className="input-wrap static-input"><CalendarClock size={15} /> Jan 14, 8:00 AM MST</span> :
+                    <><input type="datetime-local" required value={departure} onChange={event => setDeparture(event.target.value)} /><small>{TIME_ZONE}</small></>}
+                </label>
+                <label>Load weight<span className="input-wrap"><input aria-label="Load weight in pounds" type="number" min="0" max="1000000" step="1" required value={load} onChange={event => setLoad(event.target.value)} /><span className="suffix">lb</span></span></label>
+              </div>
+              <div className="spacing"><span>Checkpoint spacing</span><div className="switch" aria-label="Checkpoint spacing">
+                {[10, 25, 50].map(miles => <button key={miles} type="button" aria-pressed={miles === spacing} onClick={() => setSpacing(miles)}>{miles} mi</button>)}
+              </div></div>
+              <button className="primary" disabled={busy}><span>{busy ? 'Calculating routes…' : 'Calculate routes'}</span><ArrowRight size={17} /></button>
             </div>
-            <label>Origin<span className="input-wrap"><LocateFixed size={16} /><input value={mode === 'sample' ? 'Denver, CO' : origin} readOnly={mode === 'sample'} required maxLength={160} placeholder="City or full address" onChange={event => setOrigin(event.target.value)} /></span></label>
-            <label>Destination<span className="input-wrap"><MapPin size={16} /><input value={mode === 'sample' ? 'Pueblo, CO' : destination} readOnly={mode === 'sample'} required maxLength={160} placeholder="City or full address" onChange={event => setDestination(event.target.value)} /></span></label>
-            <div className="form-grid">
-              <label className="departure">Departure
-                {mode === 'sample' ? <span className="input-wrap static-input"><CalendarClock size={15} /> Jan 14, 8:00 AM MST</span> :
-                  <><input type="datetime-local" required value={departure} onChange={event => setDeparture(event.target.value)} /><small>{TIME_ZONE}</small></>}
-              </label>
-              <label>Load weight<span className="input-wrap"><input aria-label="Load weight in pounds" type="number" min="0" max="1000000" step="1" required value={load} onChange={event => setLoad(event.target.value)} /><span className="suffix">lb</span></span></label>
-            </div>
-            <div className="spacing"><span>Checkpoint spacing</span><div className="switch" aria-label="Checkpoint spacing">
-              {[10, 25, 50].map(miles => <button key={miles} type="button" aria-pressed={miles === spacing} onClick={() => setSpacing(miles)}>{miles} mi</button>)}
-            </div></div>
-            <button className="primary" disabled={busy}><span>{busy ? 'Calculating routes…' : 'Calculate routes'}</span><ArrowRight size={17} /></button>
             {error && <p className="error" role="alert">{error}</p>}
+            <span className="trip-loading" role="status">{busy ? 'Calculating routes…' : null}</span>
           </form>
 
           {scenario && <section className="card route-panel">
@@ -165,16 +189,48 @@ function App() {
         <div className="results">
           {plan && scenario && chosen && point ? <>
             <section className="card map-card">
-              <div className="map-header">
-                <div><h2>{plan.origin} <ArrowRight size={15} /> {plan.destination}</h2>
-                  <p>{time(scenario.departure, plan.mode, true)} departure · {submittedLoad.toLocaleString('en-US')} lb load</p></div>
-                <button className="secondary layer-toggle" aria-pressed={heat} onClick={() => setHeat(!heat)}><Layers3 size={16} /> Weather layer</button>
-              </div>
-              <div className="map-area">
-                <TruckMap routes={scenario.routes} selected={chosen.id} checkpoint={checkpoint} forecast={plan.forecast}
-                  frame={frame} metric={metric} heat={heat} sample={plan.mode === 'sample'} onSelect={select} />
-                <div className="map-legend" aria-label="Route risk legend">{labels.map((label, index) =>
-                  <span key={label}><i style={{ backgroundColor: colors[index] }} />{label}</span>)}</div>
+              <div className="map-visuals">
+                <div className="map-header">
+                  <div><h2>{plan.origin} <ArrowRight size={15} /> {plan.destination}</h2>
+                    <p>{time(scenario.departure, plan.mode, true)} departure · {submittedLoad.toLocaleString('en-US')} lb load</p></div>
+                  <button className="secondary layer-toggle" aria-label="Weather layer" aria-pressed={heat}
+                    onClick={() => setHeat(!heat)}><Layers3 size={16} /> <span>Weather layer</span></button>
+                </div>
+                <div className={`recommendation ${recommended ? '' : 'no-route'}`} aria-live="polite">
+                  <div className="rec-icon">{recommended ? <Check size={19} /> : <Activity size={19} />}</div>
+                  <div className="rec-copy"><h2>{recommended ? `Recommended · ${recommended.name}` : 'No recommendation'}</h2>
+                    {scenario.recommendation.evidence ? <button className="evidence" onClick={() => {
+                      const evidence = scenario.recommendation.evidence!;
+                      select(evidence.route_id, evidence.checkpoint);
+                    }}>{scenario.recommendation.reason} <ArrowUpRight size={12} /></button> : <p>{scenario.recommendation.reason}</p>}
+                  </div>
+                  <button className="secondary compare-toggle" aria-expanded={comparison} aria-controls="departure-comparison" onClick={() => {
+                    if (comparison) changeScenario(false);
+                    setComparison(!comparison);
+                  }}><Clock3 size={16} /> {comparison ? 'Close comparison' : 'Compare +2 hours'}</button>
+                </div>
+                {comparison && <section id="departure-comparison" className="card comparison">
+                  <div className="section-heading"><h2><Clock3 size={17} /> Departure comparison</h2>
+                    <div className="switch" aria-label="View scenario"><button aria-pressed={!later} onClick={() => changeScenario(false)}>Original</button><button aria-pressed={later} onClick={() => changeScenario(true)}>+2 hours</button></div>
+                  </div>
+                  <p>Same routes and travel durations. Forecast risk is recalculated for the new checkpoint ETAs.</p>
+                  <div className="comparison-table"><table>
+                    <thead><tr><th>Route</th><th>Severe miles</th><th>Eligibility</th><th>Arrival with delay</th></tr></thead>
+                    <tbody>{plan.baseline.routes.map((before, index) => {
+                      const after = plan.later.routes[index];
+                      return <tr key={before.id}><th>{after.name}{after.id === plan.later.recommendation.route_id && <small> Recommended after delay</small>}</th>
+                        <td>{distance(before.severe_miles)} → {distance(after.severe_miles)}</td>
+                        <td>{before.eligible === after.eligible ? (after.eligible ? 'Eligible' : 'Excluded') : (after.eligible ? 'Becomes eligible' : 'Becomes excluded')}</td>
+                        <td>{time(after.arrival, plan.mode, true)}</td></tr>;
+                    })}</tbody>
+                  </table></div>
+                </section>}
+                <div className="map-area">
+                  <TruckMap routes={scenario.routes} selected={chosen.id} checkpoint={checkpoint} forecast={plan.forecast}
+                    frame={frame} metric={metric} heat={heat} sample={plan.mode === 'sample'} onSelect={select} />
+                  <div className="map-legend" aria-label="Route risk legend">{labels.map((label, index) =>
+                    <span key={label}><i style={{ backgroundColor: colors[index] }} />{label}</span>)}</div>
+                </div>
               </div>
               <div className="timeline">
                 <div className="timeline-top">
@@ -195,39 +251,12 @@ function App() {
               </div>
             </section>
 
-            <section className={`recommendation ${recommended ? '' : 'no-route'}`} aria-live="polite">
-              <div className="rec-icon">{recommended ? <Check size={19} /> : <Activity size={19} />}</div>
-              <div><h2>{recommended ? `Recommended · ${recommended.name}` : 'No recommendation'}</h2>
-                {scenario.recommendation.evidence ? <button className="evidence" onClick={() => {
-                  const evidence = scenario.recommendation.evidence!;
-                  select(evidence.route_id, evidence.checkpoint);
-                }}>{scenario.recommendation.reason} <ArrowUpRight size={12} /></button> : <p>{scenario.recommendation.reason}</p>}
-              </div>
-              <button className="secondary" aria-expanded={comparison} onClick={() => {
-                if (comparison) changeScenario(false);
-                setComparison(!comparison);
-              }}><Clock3 size={16} /> {comparison ? 'Close comparison' : 'Compare +2 hours'}</button>
-            </section>
-
-            {comparison && <section className="card comparison">
-              <div className="section-heading"><h2><Clock3 size={17} /> Departure comparison</h2>
-                <div className="switch" aria-label="View scenario"><button aria-pressed={!later} onClick={() => changeScenario(false)}>Original</button><button aria-pressed={later} onClick={() => changeScenario(true)}>+2 hours</button></div>
-              </div>
-              <p>Same routes and travel durations. Forecast risk is recalculated for the new checkpoint ETAs.</p>
-              <div className="comparison-table"><table>
-                <thead><tr><th>Route</th><th>Severe miles</th><th>Eligibility</th><th>Arrival with delay</th></tr></thead>
-                <tbody>{plan.baseline.routes.map((before, index) => {
-                  const after = plan.later.routes[index];
-                  return <tr key={before.id}><th>{after.name}{after.id === plan.later.recommendation.route_id && <small> Recommended after delay</small>}</th>
-                    <td>{distance(before.severe_miles)} → {distance(after.severe_miles)}</td>
-                    <td>{before.eligible === after.eligible ? (after.eligible ? 'Eligible' : 'Excluded') : (after.eligible ? 'Becomes eligible' : 'Becomes excluded')}</td>
-                    <td>{time(after.arrival, plan.mode, true)}</td></tr>;
-                })}</tbody>
-              </table></div>
-            </section>}
-
             <section className="card checkpoint">
               <div className="section-heading"><h2><MapPin size={17} /> Checkpoint details</h2><RiskLabel point={point} /></div>
+              <p className="mobile-route-summary">
+                Route {routeLetter(scenario.routes.indexOf(chosen))} · Destination ETA {time(chosen.arrival, plan.mode, true)}
+                {chosen.eligible && ` · Avg risk ${chosen.average!.toFixed(2)} / 4`}
+              </p>
               <div className="checkpoint-row">
                 <div><label htmlFor="checkpoint">Route checkpoint</label>
                   <select id="checkpoint" value={checkpoint} onChange={event => setCheckpoint(Number(event.target.value))}>
@@ -262,14 +291,17 @@ function RouteCard({ route, index, mode, recommended, selected, onSelect }: {
   route: Route; index: number; mode: Mode; recommended: boolean; selected: boolean; onSelect: () => void;
 }) {
   return <button type="button" className="route-card" aria-pressed={selected} onClick={onSelect}>
-    <div className="route-name"><span className="route-index">{String.fromCharCode(65 + index)}</span><strong>{route.name}</strong><ChevronRight size={15} /></div>
-    <div className="route-sub"><span><Clock3 size={13} /> {duration(route.duration)}</span><span>{distance(route.miles)} mi</span><span>ETA {time(route.arrival, mode)}</span></div>
-    <div className="route-risks"><span><i style={{ background: colors[3] }} /> {distance(route.severe_miles)} mi Severe</span><span><i style={{ background: colors[2] }} /> {distance(route.high_miles)} mi High</span></div>
+    <div className="route-name"><span className="route-index">{routeLetter(index)}</span><strong>{route.name}</strong><ChevronRight size={15} /></div>
+    <div className="route-sub"><span><Clock3 size={13} /> {duration(route.duration)}</span><span>{distance(route.miles)} mi</span><span className="route-eta">ETA {time(route.arrival, mode)}</span></div>
+    <div className="route-risks">
+      <span><i style={{ background: colors[3] }} /><span>{distance(route.severe_miles)}<abbr title=" miles"> mi</abbr> Severe</span></span>
+      <span><i style={{ background: colors[2] }} /><span>{distance(route.high_miles)}<abbr title=" miles"> mi</abbr> High</span></span>
+    </div>
     <div className="route-status">
       {recommended && <span className="best"><Check size={13} /> Recommended</span>}
       {route.no_travel_miles > 0 && <span className="blocked">{distance(route.no_travel_miles)} mi No Travel</span>}
       {route.unknown_miles > 0 && <span className="blocked">{distance(route.unknown_miles)} mi missing forecast</span>}
-      {!recommended && route.eligible && <span><ArrowDownRight size={13} /> Average risk {route.average!.toFixed(2)} / 4</span>}
+      {!recommended && route.eligible && <span className="route-average"><ArrowDownRight size={13} /> Average risk {route.average!.toFixed(2)} / 4</span>}
     </div>
   </button>;
 }

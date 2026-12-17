@@ -8,6 +8,7 @@ export const labels = ['Low', 'Moderate', 'High', 'Severe', 'No Travel'];
 export const colors = ['#10866e', '#a98405', '#dc731c', '#cc442c', '#963862'];
 export const riskLabel = (risk: Risk) => risk === null ? 'Unavailable' : labels[risk];
 export const riskColor = (risk: Risk) => risk === null ? '#68747f' : colors[risk];
+export const routeLetter = (index: number) => String.fromCharCode(65 + index);
 export const distance = (value: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(value);
 export const duration = (value: number) => {
   const minutes = Math.round(value / 60);
