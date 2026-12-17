@@ -72,8 +72,8 @@ export interface TripRequest {
   spacing: number;
 }
 
-export async function requestPlan(input: TripRequest, signal: AbortSignal): Promise<Plan> {
-  const response = await fetch('/api/plan/', {
+async function postJson(url: string, input: object, signal: AbortSignal) {
+  const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
@@ -85,5 +85,46 @@ export async function requestPlan(input: TripRequest, signal: AbortSignal): Prom
       .map(([field, detail]) => `${field.replaceAll('_', ' ')} · ${String(detail)}`).join(' ');
     throw new Error(message || 'Unable to calculate this trip.');
   }
-  return data;
+  return { data, status: response.status };
+}
+
+interface ForecastRequest {
+  token: string;
+  points: Point[];
+  start: string;
+  end: string;
+}
+
+async function forecastSeries(request: ForecastRequest, signal: AbortSignal) {
+  const work = Array.from({ length: Math.ceil(request.points.length / 30) }, (_, index) =>
+    request.points.slice(index * 30, index * 30 + 30));
+  const series: unknown[] = [];
+  for (let i = 0; i < work.length; i += 4) {
+    const group = await Promise.all(work.slice(i, i + 4).map(async points => {
+      const params = new URLSearchParams({
+        longitude: points.map(point => point[0]).join(','),
+        latitude: points.map(point => point[1]).join(','),
+        hourly: 'wind_speed_10m,rain,showers,snowfall',
+        wind_speed_unit: 'mph',
+        timezone: 'GMT',
+        start_date: request.start,
+        end_date: request.end,
+      });
+      const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`, { signal });
+      if (!response.ok) throw new Error('Open-Meteo could not provide a live forecast. Try again shortly.');
+      const result = await response.json();
+      return Array.isArray(result) ? result : [result];
+    }));
+    series.push(...group.flat());
+  }
+  return series;
+}
+
+export async function requestPlan(input: TripRequest, signal: AbortSignal): Promise<Plan> {
+  const first = await postJson('/api/plan/', { ...input, browser_forecast: input.mode === 'live' }, signal);
+  if (first.status !== 202) return first.data;
+  const request: ForecastRequest = first.data;
+  const series = await forecastSeries(request, signal);
+  const scored = await postJson('/api/plan/forecast/', { token: request.token, series }, signal);
+  return scored.data;
 }

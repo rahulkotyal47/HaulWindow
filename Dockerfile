@@ -12,7 +12,7 @@ COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/ ./
 COPY --from=frontend /app/frontend/dist /app/frontend/dist
-RUN useradd --no-create-home appuser
+RUN useradd --create-home appuser
 USER appuser
 EXPOSE 8000
 CMD ["sh", "-c", "exec gunicorn haulwindow.wsgi --bind 0.0.0.0:${PORT} --workers ${WEB_CONCURRENCY:-2} --threads 4 --timeout 60"]

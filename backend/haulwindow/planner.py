@@ -48,7 +48,7 @@ def score_route(route, miles, departure, load, weather_at):
     }
 
 
-def build_plan(routes, origin, destination, departure, load, spacing, sample):
+def forecast_targets(routes, departure, spacing):
     anchor = hour_floor(departure)
     times = [anchor + timedelta(hours=offset) for offset in range(49)]
     checkpoint_sets = [route.checkpoints(spacing) for route in routes]
@@ -59,11 +59,18 @@ def build_plan(routes, origin, destination, departure, load, spacing, sample):
         points.update(weather_location(route.point(mile)) for mile in miles)
 
     end = max(times[-1], departure + timedelta(hours=2, seconds=max(route.seconds for route in routes)))
+    return times, checkpoint_sets, corridor, sorted(points), hour_ceil(end)
+
+
+def build_plan(routes, origin, destination, departure, load, spacing, sample, weather=None):
+    times, checkpoint_sets, corridor, points, end = forecast_targets(routes, departure, spacing)
+    anchor = times[0]
     if sample:
         def weather_at(point, when):
             return sample_weather(point, when, anchor)
     else:
-        weather = live_weather(sorted(points), anchor, hour_ceil(end))
+        if weather is None:
+            weather = live_weather(points, anchor, end)
 
         def weather_at(point, when):
             return weather.get(weather_location(point), {}).get(when)

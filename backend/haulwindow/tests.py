@@ -84,6 +84,24 @@ class PlannerTests(SimpleTestCase):
 
 
 class ApiTests(SimpleTestCase):
+    @override_settings(OPEN_METEO_API_KEY="")
+    @patch("haulwindow.urls.live_routes", side_effect=lambda *args: sample_routes())
+    def test_browser_weather_returns_to_signed_scoring_flow(self, routes):
+        client = APIClient()
+        departure = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        response = client.post("/api/plan/", {"mode": "live", "origin": "Denver", "destination": "Pueblo",
+            "departure": departure.isoformat(), "browser_forecast": True}, format="json")
+        self.assertEqual(response.status_code, 202)
+        forecast = response.json()
+        hourly = {"time": [departure.isoformat()], "wind_speed_10m": [10],
+                  "rain": [0], "showers": [0], "snowfall": [0]}
+        payload = {"token": forecast["token"], "series": [{"hourly": hourly}] * len(forecast["points"])}
+        scored = client.post("/api/plan/forecast/", payload, format="json")
+        self.assertEqual(scored.status_code, 200)
+        self.assertEqual(scored.json()["baseline"]["routes"][0]["checkpoints"][0]["weather"], [10, 0, 0])
+        payload["token"] += "tampered"
+        self.assertEqual(client.post("/api/plan/forecast/", payload, format="json").status_code, 400)
+
     def test_sample_validation_and_success(self):
         client = APIClient()
         self.assertEqual(client.post("/api/plan/", {"spacing": 20}, format="json").status_code, 400)

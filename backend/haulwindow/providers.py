@@ -1,7 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from math import exp
+from math import exp, isfinite
 from urllib.parse import quote
 
 import requests
@@ -139,6 +139,10 @@ def forecast_batch(points, start, days):
         params["apikey"] = settings.OPEN_METEO_API_KEY
     response = get_json(url, params, "Weather forecast")
     series = response if isinstance(response, list) else [response]
+    return decode_forecasts(points, series)
+
+
+def decode_forecasts(points, series):
     if len(series) != len(points):
         raise ProviderError("The weather provider returned incomplete location data.")
     result = {}
@@ -148,15 +152,22 @@ def forecast_batch(points, start, days):
                        hourly.get("rain", []), hourly.get("showers", []), hourly.get("snowfall", []))
         result[point] = {
             datetime.fromisoformat(time).replace(tzinfo=UTC): [wind, (rain + showers) / 25.4, snow / 2.54]
-            for time, wind, rain, showers, snow in readings if None not in (wind, rain, showers, snow)
+            for time, wind, rain, showers, snow in readings
+            if all(isinstance(value, (int, float)) and isfinite(value) and 0 <= value <= 10_000
+                   for value in (wind, rain, showers, snow))
         }
     return result
 
 
-def live_weather(points, anchor, end):
+def forecast_dates(anchor, end):
     today = datetime.now(UTC).date()
     start = max(today, anchor.date())
     end_date = min(end.date(), today + timedelta(days=6))
+    return start, end_date
+
+
+def live_weather(points, anchor, end):
+    start, end_date = forecast_dates(anchor, end)
     if end_date < start:
         return {}
     days = (end_date - start).days + 1
